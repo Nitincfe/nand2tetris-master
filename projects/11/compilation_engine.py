@@ -9,6 +9,16 @@ from JackTokenizer import (JackTokenizer, KEYWORD, SYMBOL,
 XML_ESCAPES = {"<": "&lt;", ">": "&gt;", '"': "&quot;", "&": "&amp;"}
 OPS = {"+", "-", "*", "/", "&", "|", "<", ">", "="}
 
+OP_COMMANDS = {
+    "+": "add",
+    "-": "sub",
+    "&": "and",
+    "|": "or",
+    "<": "lt",
+    ">": "gt",
+    "=": "eq",
+}
+
 def escape(text):
     result = ""
     for ch in text:
@@ -58,51 +68,93 @@ class CompilationEngine:
 
 
     def compileClassVarDec(self):
-        self.out.write("<classVarDec>\n")
-        self._write_token()
-        self._write_token()
-        while not (self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == ";"):
-            self._write_token()
-        self._write_token()
-        self.out.write("</classVarDec>\n")
+        kind = self.tokenizer.keyWord()
+        self.tokenizer.advance()
 
+        if self.tokenizer.tokenType() == KEYWORD:
+            var_type = self.tokenizer.keyWord().lower()
+        else:
+            var_type = self.tokenizer.identifier()
+        self.tokenizer.advance()
 
+        while True:
+            name = self.tokenizer.identifier()
+            self.symbol_tab.define(name, var_type, kind)
+            self.tokenizer.advance()
+            if self.tokenizer.symbol() == ",":
+                self.tokenizer.advance()
+            else:
+                break
+        self.tokenizer.advance()
 
     def compileSubroutine(self):
-        self.out.write("<subroutineDec>\n")
-        self._write_token()
-        self._write_token()
-        self._write_token()
-        self._write_token()
+        first_var = self.tokenizer.keyWord().lower()
+        self.tokenizer.advance()
+        self.tokenizer.advance()
+        self.subroutine_name = self.tokenizer.identifier()
+        self.tokenizer.advance()
+
+        self.symbol_tab.reset()
+        if first_var == "method":
+            self.symbol_tab.define("this", self.class_name, "ARG")
+        self.tokenizer.advance()
         self.compileParameterList()
-        self._write_token()
-        self.compileSubroutineBody()
-        self.out.write("</subroutineDec>\n")
+        self.tokenizer.advance()
+        self.tokenizer.advance() 
+
+        while self.tokenizer.tokenType() == KEYWORD and self.tokenizer.keyWord() == "VAR":
+            self.compileVarDec()
+
+        self.class_sub_name = f"{self.class_name}.{self.subroutine_name}"
+        self.n_locals = self.symbol_tab.varCount("VAR")
+        self.vm.writeFunction(self.class_sub_name, self.n_locals)
+
+        if first_var == "method":
+            self.vm.writePush("argument", 0)
+            self.vm.writePop("pointer", 0)
+
+        elif first_var == "constructor":
+            n_vars = self.symbol_tab.varCount("FIELD")
+            self.vm.writePush("constant",n_vars)
+            self.vm.writeCall("Memory.alloc", 1)
+            self.vm.writePop("pointer", 0)
+
+        self.compileStatements()
+        self.tokenizer.advance()
+
 
     def compileParameterList(self):
-        self.out.write("<parameterList>\n")
         while not(self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == ")"):
-            self._write_token()
-        self.out.write("</parameterList>\n")
-
+            if self.tokenizer.tokenType() == KEYWORD:
+                var_type = self.tokenizer.keyWord().lower()
+            else:
+                var_type = self.tokenizer.identifier()
+            self.tokenizer.advance()
+            name = self.tokenizer.identifier()
+            self.tokenizer.advance()
+            self.symbol_tab.define(name, var_type, "ARG")
+            if self.tokenizer.symbol() == ",":
+                self.tokenizer.advance()
+                   
     def compileVarDec(self):
-        self.out.write("<varDec>\n")
-        while not(self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == ";"):
-            self._write_token()
-        self._write_token()
-        self.out.write("</varDec>\n")
+        self.tokenizer.advance()
+        if self.tokenizer.tokenType() == KEYWORD:
+            var_type = self.tokenizer.keyWord().lower()
+        else:
+            var_type = self.tokenizer.identifier()
+        self.tokenizer.advance()
 
-    def compileSubroutineBody(self):
-        self.out.write("<subroutineBody>\n")
-        self._write_token()
-        while (self.tokenizer.tokenType() == KEYWORD and self.tokenizer.keyWord() == "VAR"):
-            self.compileVarDec()
-        self.compileStatements()
-        self._write_token()
-        self.out.write("</subroutineBody>\n")
-
+        name = self.tokenizer.identifier()
+        self.symbol_tab.define(name, var_type, "VAR")
+        self.tokenizer.advance()
+        while self.tokenizer.symbol() == ",":
+            self.tokenizer.advance()
+            name = self.tokenizer.identifier()
+            self.symbol_tab.define(name, var_type, "VAR")
+            self.tokenizer.advance()
+        self.tokenizer.advance()
+               
     def compileStatements(self):
-        self.out.write("<statements>\n")
         while self.tokenizer.tokenType() == KEYWORD and self.tokenizer.keyWord() in ["LET", "IF", "WHILE", "DO", "RETURN"]:
             if self.tokenizer.keyWord() == "LET":
                 self.compileLet()
@@ -114,15 +166,17 @@ class CompilationEngine:
                 self.compileDo()
             elif self.tokenizer.keyWord() == "RETURN":
                 self.compileReturn()
-        self.out.write("</statements>\n")
 
     def compileReturn(self):
-        self.out.write("<returnStatement>\n")
-        self._write_token()
-        if not (self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == ";"):
+        self.tokenizer.advance()
+        if (self.tokenizer.tokenType() == SYMBOL and  self.tokenizer.symbol() == ";"):
+            self.vm.writePush("constant", 0)
+            self.vm.writeReturn()
+        else:
             self.compileExpression()
-        self._write_token()
-        self.out.write("</returnStatement>\n")
+            self.vm.writeReturn()
+        self.tokenizer.advance()
+
 
     def compileDo(self):
         self.out.write("<doStatement>\n")
@@ -177,12 +231,18 @@ class CompilationEngine:
 
 
     def compileExpression(self):
-        self.out.write("<expression>\n")
         self.compileTerm()
-        while self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() in OPS:
-            self._write_token()          # operator
+        while (self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() in ['+', '-', '*', '/', '&', '|', '<', '>', '=']):
+            cur_symb = self.tokenizer.symbol()
+            self.tokenizer.advance()
             self.compileTerm()
-        self.out.write("</expression>\n")
+            if cur_symb == "*":
+                self.vm.writeCall("Math.multiply", 2)
+            elif cur_symb == "/":
+                self.vm.writeCall("Math.divide", 2)
+            else:
+                self.vm.writeArithmetic(OP_COMMANDS[cur_symb])
+
 
     def compileTerm(self):
         self.out.write("<term>\n")
