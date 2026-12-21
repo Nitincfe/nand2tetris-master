@@ -19,6 +19,13 @@ OP_COMMANDS = {
     "=": "eq",
 }
 
+KIND_SEGMENTS = {
+    "VAR": "local",
+    "ARG": "argument",
+    "FIELD": "this",
+    "STATIC": "static",
+}
+
 def escape(text):
     result = ""
     for ch in text:
@@ -245,6 +252,26 @@ class CompilationEngine:
 
 
     def compileTerm(self):
+        #integer constant
+        if self.tokenizer.tokenType() == INT_CONST:
+            self.vm.writePush("constant", self.tokenizer.intVal())
+            self.tokenizer.advance()
+
+        #variable name
+        elif self.tokenizer.tokenType() == IDENTIFIER:
+            current_name = self.tokenizer.identifier()
+            current_kind = self.symbol_tab.kindOf(current_name)
+            current_index = self.symbol_tab.indexOf(current_name)
+            conv_kind = KIND_SEGMENTS[current_kind]
+            self.vm.writePush(conv_kind, current_index)
+            self.tokenizer.advance()
+
+        #paranthesized expression 
+        elif self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == "(":   
+            self.tokenizer.advance()
+            self.compileExpression()
+            self.tokenizer.advance()
+
         self.out.write("<term>\n")
         t = self.tokenizer.tokenType()
 
