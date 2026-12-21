@@ -186,15 +186,20 @@ class CompilationEngine:
 
 
     def compileDo(self):
-        self.out.write("<doStatement>\n")
-        self._write_token()                     
-        while not (self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == "("):
-            self._write_token()                  
-        self._write_token()                       
-        self.compileExpressionList()
-        self._write_token()                    
-        self._write_token()                      
-        self.out.write("</doStatement>\n")
+        self.tokenizer.advance()
+        first_idn = self.tokenizer.identifier()
+        self.tokenizer.advance()
+        if self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == ".":
+            self.tokenizer.advance()
+            do_sub_name = self.tokenizer.identifier()
+            full_name = f"{first_idn}.{do_sub_name}"
+        self.tokenizer.advance()
+        self.tokenizer.advance()
+        n_args = self.compileExpressionList()
+        self.tokenizer.advance()
+        self.vm.writeCall(full_name, n_args)
+        self.vm.writePop("temp", 0)
+        self.tokenizer.advance()
 
     def compileLet(self):
         self.out.write("<letStatement>\n")
@@ -272,53 +277,15 @@ class CompilationEngine:
             self.compileExpression()
             self.tokenizer.advance()
 
-        self.out.write("<term>\n")
-        t = self.tokenizer.tokenType()
-
-        if t in (INT_CONST, STRING_CONST, KEYWORD):   
-            self._write_token()
-
-        elif t == IDENTIFIER:
-            self._write_token()                      
-            if self.tokenizer.tokenType() == SYMBOL:
-                s = self.tokenizer.symbol()
-                if s == "[":                         
-                    self._write_token()
-                    self.compileExpression()
-                    self._write_token()              
-                elif s == "(":                        
-                    self._write_token()
-                    self.compileExpressionList()
-                    self._write_token()               
-                elif s == ".":                        
-                    self._write_token()               
-                    self._write_token()              
-                    self._write_token()              
-                    self.compileExpressionList()
-                    self._write_token()              
-
-        elif t == SYMBOL:
-            if self.tokenizer.symbol() == "(":        
-                self._write_token()
-                self.compileExpression()
-                self._write_token()                  
-            else:                                    
-                self._write_token()
-                self.compileTerm()
-
-        self.out.write("</term>\n")
+       
 
     def compileExpressionList(self):
         count = 0
-        self.out.write("<expressionList>\n")
-        if not (self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == ")"):
+        while not (self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == ")"):
             self.compileExpression()
             count += 1
-            while self.tokenizer.tokenType() == SYMBOL and self.tokenizer.symbol() == ",":
-                self._write_token()
-                self.compileExpression()
-                count += 1
-        self.out.write("</expressionList>\n")
+            if self.tokenizer.symbol() == ",":
+                self.tokenizer.advance()
         return count
 
     def close(self):
